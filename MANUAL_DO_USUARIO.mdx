@@ -137,9 +137,9 @@ Este arquivo lista:
 
 #### 3. **Histórico de Processamento**
 
-O programa cria um arquivo `pdfs_processados.json` que guarda:
-- Quais PDFs já foram processados
-- Evita reprocessar os mesmos arquivos
+O programa lê o Excel ao iniciar cada processamento. Quando a planilha ou os PDFs mudam, ele reprocessa os PDFs da pasta selecionada e substitui os comprovantes registrados para esses arquivos na mesma pasta de saída. O relatório de pendências é atualizado junto.
+
+O arquivo `pdfs_processados.json` guarda as entradas e os comprovantes gerados. Na primeira execução após atualizar de uma versão que ainda não registrava os arquivos de saída, escolha uma pasta de saída vazia para evitar misturar os resultados.
 
 ---
 
@@ -161,7 +161,7 @@ Para desenvolvedores ou troubleshooting:
 
 ### Limpar Histórico
 
-Para apagar completamente o histórico de PDFs processados:
+Para forçar um novo processamento, limpe o histórico. O programa preserva o registro dos comprovantes gerados para poder substituí-los na próxima execução.
 
 1. Clique no botão **"🗑️ Limpar Histórico"**
 2. Confirme a operação

@@ -4,6 +4,11 @@ import sys
 import threading
 import time
 import json
+import difflib
+import hashlib
+import io
+import tempfile
+from contextlib import contextmanager, ExitStack
 from pathlib import Path
 from datetime import timedelta
 import shutil
@@ -503,6 +508,42 @@ def normalize_account(conta):
     return re.sub(r'[^0-9]', '', str(conta))
 
 
+def normalize_name(nome):
+    """Normaliza nome para comparação: remove acentos, maiúsculas, colapsa espaços."""
+    if not nome:
+        return ""
+    nf = unicodedata.normalize('NFKD', str(nome))
+    ascii_s = nf.encode('ascii', 'ignore').decode('ascii')
+    cleaned = re.sub(r'[^A-Za-z0-9\s]', ' ', ascii_s)
+    return re.sub(r'\s+', ' ', cleaned).strip().upper()
+
+
+def find_best_planilha_match(nome_pdf, todas_contas, threshold=0.75):
+    """
+    Procura na lista de contas da planilha o registro cujo nome mais se
+    aproxima do nome extraído do PDF (para fins de comparação no relatório).
+    Retorna o dicionário do registro (conta/agencia/nome/ccusto) ou None.
+    """
+    nome_norm = normalize_name(nome_pdf)
+    if not nome_norm:
+        return None
+
+    melhor_item = None
+    melhor_score = 0.0
+    for item in todas_contas:
+        item_nome_norm = normalize_name(item.get('nome'))
+        if not item_nome_norm:
+            continue
+        score = difflib.SequenceMatcher(None, nome_norm, item_nome_norm).ratio()
+        if score > melhor_score:
+            melhor_score = score
+            melhor_item = item
+
+    if melhor_item and melhor_score >= threshold:
+        return melhor_item
+    return None
+
+
 def extract_credited_account_section(text):
     if not text:
         return ""
@@ -658,11 +699,23 @@ def extract_name_from_page(page_data):
     return None
 
 
+def extract_bank_fields(text):
+    """Lê os campos identificados na seção da conta creditada."""
+    conta = re.search(
+        r'\b(?:conta(?:\s+corrente)?|c/c)(?:[ \t]*:\s*|\s+)(\d+(?:\.\d+)*(?:[ \t]*-[ \t]*\d+|[ \t]+\d(?!\d))?)\b',
+        text, re.IGNORECASE,
+    )
+    agencia = re.search(
+        r'\b(?:ag[eê]ncia|ag\.?)(?:[ \t]*:\s*|\s+)(\d+)\b', text, re.IGNORECASE
+    )
+    return conta.group(1) if conta else None, agencia.group(1) if agencia else None
+
+
 def find_account_pages(conta, agencia, pages):
     """
     Busca páginas onde TANTO a conta QUANTO a agência aparecem juntos NA SEÇÃO 'DADOS DA CONTA CREDITADA'.
     Se não encontrar, tenta com os valores invertidos (conta<->agência) caso estejam trocados na planilha.
-    Como último recurso, faz busca ampla procurando qualquer um dos valores.
+    Quando o PDF não informa a agência, tenta localizar apenas a conta.
     Retorna tupla: (lista_de_páginas, invertido) onde invertido=True se usou valores trocados.
     """
     found = []
@@ -711,11 +764,16 @@ def find_account_pages(conta, agencia, pages):
             if not credited_section or len(credited_section) < 20:
                 continue
 
+            conta_pdf, agencia_pdf = extract_bank_fields(credited_section)
+            if agencia_pdf and agencia_pdf.lstrip('0') != val_agencia.lstrip('0'):
+                continue
+
+            texto_conta = conta_pdf or credited_section
             tem_conta = False
-            tem_agencia = False
+            tem_agencia = bool(agencia_pdf)
 
             # Verifica se tem a conta NA SEÇÃO CREDITADA (busca exata)
-            if val_conta and find_exact_number(val_conta, credited_section):
+            if val_conta and find_exact_number(val_conta, texto_conta):
                 tem_conta = True
 
             # Busca com zeros à esquerda removidos progressivamente
@@ -724,17 +782,19 @@ def find_account_pages(conta, agencia, pages):
                 v = val_conta
                 while not tem_conta and v.startswith('0') and len(v) > 4:
                     v = v[1:]
-                    if find_exact_number(v, credited_section):
+                    if find_exact_number(v, texto_conta):
                         tem_conta = True
 
             # Busca alternativa: sem dígito verificador (último recurso)
             if not tem_conta and len(val_conta) > 4:
                 conta_sem_dv = val_conta[:-1]
-                if len(conta_sem_dv) >= 4 and find_exact_number(conta_sem_dv, credited_section):
+                if conta_pdf:
+                    tem_conta = normalize_account(conta_pdf).lstrip('0') == conta_sem_dv.lstrip('0')
+                elif find_exact_number(conta_sem_dv, texto_conta):
                     tem_conta = True
 
             # Verifica se tem a agência NA SEÇÃO CREDITADA (busca exata)
-            if val_agencia and find_exact_number(val_agencia, credited_section):
+            if not agencia_pdf and val_agencia and find_exact_number(val_agencia, credited_section):
                 tem_agencia = True
 
             if exigir_ambos:
@@ -764,31 +824,6 @@ def find_account_pages(conta, agencia, pages):
         found_invertido = buscar_com_valores(agencia_norm, conta_norm, exigir_ambos=True)
         if found_invertido:
             return found_invertido, True
-    
-    # Terceira tentativa: busca apenas pela conta (sem agência).
-    # Agências são números curtos (4-5 dígitos) que aparecem em muitas páginas,
-    # causando falsos positivos se usados como único critério de match.
-    found_ampla = []
-    for num, data in pages.items():
-        credited_section = data.get('credited_section', '')
-
-        if not credited_section or len(credited_section) < 20:
-            continue
-
-        encontrou = False
-
-        if conta_norm and find_exact_number(conta_norm, credited_section):
-            encontrou = True
-        elif len(conta_norm) > 4:
-            conta_sem_dv = conta_norm[:-1]
-            if len(conta_sem_dv) >= 4 and find_exact_number(conta_sem_dv, credited_section):
-                encontrou = True
-
-        if encontrou and num not in found_ampla:
-            found_ampla.append(num)
-
-    if found_ampla:
-        return found_ampla, False  # Encontrou com busca ampla
     
     return found, False
 
@@ -893,7 +928,8 @@ def clean_filename(name):
     name = str(name)
     for c in '<>:"/\\|?*\n\r\t':
         name = name.replace(c, '_')
-    return ' '.join(name.split())[:100].strip()
+    name = ' '.join(name.split())[:100].strip()
+    return name if name not in ('', '.', '..') else 'sem_nome'
 
 
 def find_column(df, names):
@@ -953,6 +989,7 @@ class App:
 
         self.processed_pdfs_file = "pdfs_processados.json"
         self.processed_pdfs = self.load_processed_pdfs()
+        self.processing = False
 
         self.last_output_folder = None
         self.last_process_stats = None
@@ -964,24 +1001,50 @@ class App:
         try:
             if os.path.exists(self.processed_pdfs_file):
                 with open(self.processed_pdfs_file, 'r', encoding='utf-8') as f:
-                    return json.load(f)
+                    history = json.load(f)
+                    return history if isinstance(history, dict) else {}
         except Exception:
             pass
         return {}
-    
-    def save_processed_pdfs(self):
-        """Salva lista de PDFs processados"""
+
+    @contextmanager
+    def lock_processed_history(self):
+        """Serializa alterações no histórico e na saída entre instâncias do extrator."""
+        lock_path = Path(self.processed_pdfs_file).with_suffix('.lock')
+        with lock_path.open('a+b') as lock:
+            try:
+                if os.name == 'nt':
+                    import msvcrt
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                raise OSError("O histórico está em uso. Aguarde a outra execução terminar.") from error
+            yield
+
+    def save_processed_pdfs(self, history):
+        """Atualiza o histórico sem deixar um JSON incompleto se a gravação falhar."""
+        path = Path(self.processed_pdfs_file).resolve()
+        temp_path = None
         try:
-            with open(self.processed_pdfs_file, 'w', encoding='utf-8') as f:
-                json.dump(self.processed_pdfs, f, indent=2, ensure_ascii=False)
-        except Exception as e:
-            print(f"Erro ao salvar histórico: {e}")
+            with tempfile.NamedTemporaryFile(
+                mode='w', encoding='utf-8', dir=path.parent, delete=False
+            ) as f:
+                temp_path = Path(f.name)
+                json.dump(history, f, indent=2, ensure_ascii=False)
+            temp_path.replace(path)
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+        self.processed_pdfs = history
     
     def get_pdf_fingerprint(self, pdf_path):
         """Gera identificador único para PDF (nome + tamanho + data modificação)"""
         try:
             stat = os.stat(pdf_path)
-            return f"{os.path.basename(pdf_path)}_{stat.st_size}_{stat.st_mtime}"
+            return f"{os.path.basename(pdf_path)}_{stat.st_size}_{stat.st_mtime_ns}"
         except:
             return None
     
@@ -1222,6 +1285,8 @@ class App:
     
     def get_excel(self):
         """Seleciona arquivo Excel usando explorador nativo do SO"""
+        if self.processing:
+            return
         try:
             arquivo = self._native_select_file("Selecionar Planilha Excel", [("Todos os arquivos", "*.*")])
             if arquivo:
@@ -1242,9 +1307,9 @@ class App:
             messagebox.showerror("Erro", f"Erro ao selecionar Excel: {e}")
     
     def load_excel(self, path):
+        self.df = None
         try:
-            xl = pd.ExcelFile(path)
-            sheet_names = xl.sheet_names
+            contents = Path(path).read_bytes()
             all_rows = []
             sheets_loaded = 0
 
@@ -1255,9 +1320,10 @@ class App:
                 s = str(val).strip()
                 return s not in ('', '-', 'nan', 'NaN', 'None', 'NaT', 'nat')
 
-            for sheet in sheet_names:
-                # Leitura inicial para detectar nomes das colunas
-                df_sheet = pd.read_excel(path, sheet_name=sheet)
+            with pd.ExcelFile(io.BytesIO(contents)) as xl:
+                sheets = {sheet: xl.parse(sheet, dtype=str) for sheet in xl.sheet_names}
+
+            for sheet, df_sheet in sheets.items():
                 if df_sheet.empty:
                     continue
 
@@ -1277,10 +1343,9 @@ class App:
                 # Detectar coluna duplicada Conta.1 (segunda coluna Conta no export do RH)
                 # pandas renomeia automaticamente duplicatas: Conta → Conta, Conta → Conta.1
                 conta1_col = 'Conta.1' if 'Conta.1' in df_sheet.columns else None
-
-                # Reler forçando colunas bancárias como texto (preserva zeros à esquerda)
-                dtype_dict = {c: str for c in [conta_col, agencia_col, conta1_col] if c}
-                df_sheet = pd.read_excel(path, sheet_name=sheet, dtype=dtype_dict)
+                if not conta_col or not (agencia_col or conta1_col):
+                    self.write_log(f"  ⚠️ Aba '{sheet}' ignorada por falta de colunas bancárias.")
+                    continue
 
                 # Forward-fill na coluna ccusto para tratar células mescladas no Excel.
                 if ccusto_col and ccusto_col in df_sheet.columns:
@@ -1351,6 +1416,7 @@ class App:
             if sem_banco:
                 self.write_log(f"  ⚠️ {sem_banco} registros sem dados bancários (serão ignorados)")
             self.write_log(f"✓ Colunas mapeadas: Nome, Agência+Conta (duplo formato), Descrição Ccusto")
+            return hashlib.sha256(contents).hexdigest()
         except Exception as e:
             self.write_log(f"Erro ao carregar planilha: {e}")
             import traceback
@@ -1401,6 +1467,8 @@ class App:
             messagebox.showwarning("Aviso", "Pasta não encontrada!")
     
     def validate_excel(self):
+        if self.processing:
+            return
         path = normalize_path(self.excel_var.get().strip())
         if path and os.path.exists(path) and (path.endswith('.xlsx') or path.endswith('.xls')):
             self.last_dir = os.path.dirname(path)
@@ -1425,17 +1493,20 @@ class App:
             print(msg)
 
     def clear_processed_history(self):
-        """Apaga o histórico de PDFs processados (arquivo e memória)"""
+        """Invalida o histórico de execução e mantém o registro de arquivos gerados."""
+        if self.processing:
+            messagebox.showwarning("Aviso", "Aguarde o processamento terminar.")
+            return
         try:
             if messagebox.askyesno("Confirmar", "Tem certeza que deseja limpar o histórico de PDFs processados?"):
-                self.processed_pdfs = {}
-                try:
-                    if os.path.exists(self.processed_pdfs_file):
-                        os.remove(self.processed_pdfs_file)
-                except Exception as e:
-                    self.write_log(f"Erro ao limpar histórico: {e}")
-                else:
-                    self.write_log("✓ Histórico de PDFs processados limpo.")
+                with self.lock_processed_history():
+                    history = {
+                        key: {**run, 'inputs': None}
+                        for key, run in self.load_processed_pdfs().items()
+                        if isinstance(run, dict) and 'files' in run
+                    }
+                    self.save_processed_pdfs(history)
+                self.write_log("✓ Histórico de PDFs processados limpo.")
         except Exception as e:
             messagebox.showerror("Erro", f"Erro ao limpar histórico: {e}")
     
@@ -2348,26 +2419,84 @@ class App:
         threading.Thread(target=upload_worker, daemon=True).start()
     
     def start(self):
+        if self.processing:
+            return
         if not self.pdf_folder_var.get() or not self.excel_var.get():
             messagebox.showerror("Erro", "Selecione a pasta de PDFs e o Excel!")
             return
-        if self.df is None:
-            messagebox.showerror("Erro", "Carregue Excel!")
-            return
-        if not self.conta_col or not self.agencia_col or not self.nome_col or not self.ccusto_col:
-            messagebox.showerror("Erro", "Colunas não encontradas no Excel!\nVerifique se existem as colunas: Conta, Agência e Nome\n(o Centro de Custo é detectado automaticamente pelo nome da aba)")
-            return
-
+        self.processing = True
         self.btn.configure(state='disabled')
         self.status_var.set("Processando...")
         self.prog.start()
         self.start_timer()
         threading.Thread(target=self.process, daemon=True).start()
     
-    def process(self):
+    def publish_results(self, out_dir, workspace, staged_files, report, previous, scope, inputs):
+        """Troca as saídas registradas depois que toda a extração termina."""
+        output = Path(out_dir)
+        backup = Path(tempfile.mkdtemp(prefix='.extrator-backup-', dir=output))
+        files = dict(previous.get('files', {}))
+        old_names = [name for pdf in staged_files for name in files.pop(pdf, [])]
+        if previous.get('report'):
+            old_names.append(previous['report'])
+
+        backups = {}
+        published = []
+
+        def publish(source):
+            relative = source.relative_to(workspace / 'results')
+            target = output / relative
+            if not target.parent.resolve().is_relative_to(output):
+                raise ValueError(f"Pasta de saída inválida: {target.parent}")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            candidate = target
+            suffix = 1
+            while candidate.exists() or candidate.is_symlink():
+                candidate = target.with_stem(f'{target.stem}_{suffix}')
+                suffix += 1
+            source.rename(candidate)
+            published.append(candidate)
+            return candidate.relative_to(output).as_posix()
+
         try:
+            for relative in old_names:
+                target = output / relative
+                if target.is_file() and not target.is_symlink() and target.resolve().is_relative_to(output):
+                    saved = backup / target.relative_to(output)
+                    saved.parent.mkdir(parents=True, exist_ok=True)
+                    target.rename(saved)
+                    backups[target] = saved
+
+            for pdf, sources in staged_files.items():
+                files[pdf] = [publish(source) for source in sources]
+            report_name = publish(report) if report else None
+            run = {'inputs': inputs, 'files': files, 'report': report_name}
+            self.save_processed_pdfs({**self.processed_pdfs, scope: run})
+        except Exception:
+            try:
+                for target in published:
+                    target.unlink(missing_ok=True)
+                for target, saved in backups.items():
+                    saved.rename(target)
+            except OSError as error:
+                raise OSError(f"Falha ao recuperar as saídas anteriores. Cópia de recuperação: {backup}") from error
+            shutil.rmtree(backup, ignore_errors=True)
+            raise
+        shutil.rmtree(backup, ignore_errors=True)
+        return report_name
+
+    def process(self):
+        resources = ExitStack()
+        try:
+            resources.enter_context(self.lock_processed_history())
+            self.processed_pdfs = self.load_processed_pdfs()
             pdf_folder = normalize_path(self.pdf_folder_var.get())
             out_dir = normalize_path(self.out_var.get())
+            excel_path = Path(normalize_path(self.excel_var.get()))
+            sheet_revision = self.load_excel(excel_path)
+            if sheet_revision is None:
+                raise ValueError("Não foi possível carregar os dados da planilha selecionada. Consulte o log.")
+            registrations = self.df
             conta_col = self.conta_col
             agencia_col = self.agencia_col
             nome_col = self.nome_col
@@ -2426,26 +2555,26 @@ class App:
             
             self.write_log(f"\n📊 Total de PDFs encontrados: {len(pdf_files)}")
             
-            # Separar PDFs novos e já processados (ou forçar reprocessamento)
-            novos_pdfs = []
-            ja_processados = []
-            force = getattr(self, 'force_reprocess_var', None) and self.force_reprocess_var.get()
-            if force:
-                self.write_log("⚠️ Modo FORÇAR reprocessamento ativo: ignorando histórico e reprocessando todos os PDFs.")
+            scope = json.dumps([os.path.normcase(pdf_folder), os.path.normcase(out_dir)])
+            previous = self.processed_pdfs.get(scope, {})
+            fingerprints = {
+                name: self.get_pdf_fingerprint(os.path.join(pdf_folder, name))
+                for name in pdf_files
+            }
+            inputs = {'planilha': sheet_revision, 'pdfs': fingerprints}
+            owned_files = [
+                relative for name in pdf_files
+                for relative in previous.get('files', {}).get(name, [])
+            ]
+            if previous.get('report'):
+                owned_files.append(previous['report'])
 
-            for pdf_name in pdf_files:
-                pdf_path = os.path.join(pdf_folder, pdf_name)
-                fingerprint = self.get_pdf_fingerprint(pdf_path)
-
-                if (not force) and fingerprint and fingerprint in self.processed_pdfs:
-                    ja_processados.append(pdf_name)
-                else:
-                    novos_pdfs.append((pdf_name, pdf_path, fingerprint))
-            
-            if ja_processados:
-                self.write_log(f"⏭️ PDFs já processados anteriormente: {len(ja_processados)}")
-            
-            if not novos_pdfs:
+            if (
+                not self.force_reprocess_var.get()
+                and all(fingerprints.values())
+                and previous.get('inputs') == inputs
+                and all((Path(out_dir) / relative).is_file() for relative in owned_files)
+            ):
                 self.write_log("\n✓ Todos os PDFs já foram processados!")
                 elapsed = self.stop_timer()
                 time_str = self.format_time(elapsed)
@@ -2457,429 +2586,170 @@ class App:
                 ))
                 return
             
-            self.write_log(f"🆕 PDFs novos para processar: {len(novos_pdfs)}")
-            self.root.after(0, lambda: self.status_var.set(f"Processando {len(novos_pdfs)} PDFs..."))
+            if not previous and any(Path(out_dir).iterdir()):
+                self.write_log("⚠️ A pasta de saída já tem arquivos. Use uma pasta vazia para separar resultados de versões anteriores.")
+            workspace = Path(resources.enter_context(
+                tempfile.TemporaryDirectory(prefix='.extrator-', dir=out_dir)
+            ))
+            results_dir = workspace / 'results'
+            results_dir.mkdir()
+            staged_files = {name: [] for name in pdf_files}
+            self.root.after(0, lambda: self.status_var.set(f"Processando {len(pdf_files)} PDFs..."))
             
-            # Processamento dos PDFs novos
             total_ok = 0
-            total_nok = 0
-            total_duplicates = 0
-            
-            # Dicionário para rastrear quais contas foram encontradas
-            contas_encontradas = set()  # Conjunto de contas que foram extraídas com sucesso
-            todas_contas = []  # Lista de todas as contas do Excel para verificar no final
-            
-            # Primeiro, coletar todas as contas do Excel
-            for row_idx, row in self.df.iterrows():
-                conta = row[conta_col]
-                agencia = row[agencia_col]
-                nome = row[nome_col]
-                ccusto = row[ccusto_col]
-                
-                # Campos obrigatórios
-                if pd.isna(nome) or str(nome).strip() == '':
-                    continue
-                if pd.isna(ccusto) or str(ccusto).strip() == '':
-                    continue
-                
-                # Para conta e agência, buscar em TODAS as colunas se estiverem vazias
-                conta_str = str(conta).strip() if not pd.isna(conta) and str(conta).strip() != '' else None
-                agencia_str = str(agencia).strip() if not pd.isna(agencia) and str(agencia).strip() != '' else None
-                
-                # Se conta ou agência estão vazias, procurar em OUTRAS COLUNAS
-                valores_encontrados = []
-                if not conta_str or not agencia_str:
-                    # Percorrer todas as colunas buscando valores numéricos
-                    for col_name in row.index:
-                        if col_name in [nome_col, ccusto_col]:  # Pular colunas de texto
-                            continue
-                        
-                        valor = row[col_name]
-                        if pd.isna(valor):
-                            continue
-                        
-                        valor_str = str(valor).strip()
-                        # Verificar se é um valor numérico válido (pode ter hífen para DV)
-                        if valor_str and re.match(r'^[\d\-\.]+$', valor_str):
-                            valor_norm = normalize_account(valor_str)
-                            if valor_norm and len(valor_norm) >= 3:
-                                valores_encontrados.append(valor_str)
-                    
-                    # Se encontrou valores, usar os primeiros 2
-                    if len(valores_encontrados) >= 2:
-                        if not conta_str:
-                            conta_str = valores_encontrados[0]
-                        if not agencia_str:
-                            agencia_str = valores_encontrados[1] if len(valores_encontrados) > 1 else valores_encontrados[0]
-                    elif len(valores_encontrados) == 1:
-                        # Só tem 1 valor, usar como conta
-                        if not conta_str:
-                            conta_str = valores_encontrados[0]
-                        if not agencia_str:
-                            # Tentar usar o mesmo valor como agência (pode estar duplicado)
-                            agencia_str = valores_encontrados[0]
-                
-                # Se ainda não tem conta E agência, pular este registro
-                if not conta_str or not agencia_str:
-                    continue
-                
-                nome_str = str(nome).strip() if not pd.isna(nome) else 'N/A'
-                ccusto_str = str(ccusto).strip() if not pd.isna(ccusto) else 'N/A'
-                
-                todas_contas.append({
-                    'conta': conta_str,
-                    'agencia': agencia_str,
-                    'nome': nome_str,
-                    'ccusto': ccusto_str
-                })
-            
-            # Rastrear páginas processadas
             total_paginas_pdfs = 0
-            paginas_com_match = set()  # páginas que tiveram match (PDF + número da página)
-            paginas_ja_extraidas = set()  # Controle de páginas já extraídas (evita duplicatas)
-            autenticacoes_ja_extraidas = set()  # Controle por código de autenticação (deduplicação robusta)
-            
-            for idx, (pdf_name, pdf_path, fingerprint) in enumerate(novos_pdfs, 1):
-                self.write_log(f"\n{'='*50}")
-                self.write_log(f"📄 Processando PDF {idx}/{len(novos_pdfs)}: {pdf_name}")
-                self.write_log(f"{'='*50}")
-                self.root.after(0, lambda i=idx, t=len(novos_pdfs): self.status_var.set(f"PDF {i}/{t}..."))
-                
-                try:
-                    pages = extract_pdf_pages(pdf_path)
-                    total_paginas_pdfs += len(pages)
-                    self.write_log(f"📄 Total de páginas neste PDF: {len(pages)}")
-                    
-                    ok = 0
-                    nok = 0
-                    duplicates = 0
-                    
-                    for row_idx, row in self.df.iterrows():
-                        conta = row[conta_col]
-                        agencia = row[agencia_col]
-                        nome = row[nome_col]
-                        ccusto = row[ccusto_col]
-                        
-                        # Verificar campos obrigatórios (nome e ccusto são essenciais)
-                        if pd.isna(nome) or str(nome).strip() == '':
-                            continue
-                        if pd.isna(ccusto) or str(ccusto).strip() == '':
-                            continue
-                        
-                        # Para conta e agência, buscar em TODAS as colunas se estiverem vazias
-                        conta_str = str(conta).strip() if not pd.isna(conta) and str(conta).strip() != '' else None
-                        agencia_str = str(agencia).strip() if not pd.isna(agencia) and str(agencia).strip() != '' else None
-                        
-                        # Se conta ou agência estão vazias, procurar em OUTRAS COLUNAS
-                        valores_encontrados = []
-                        busca_alternativa = False
-                        if not conta_str or not agencia_str:
-                            busca_alternativa = True
-                            # Percorrer todas as colunas buscando valores numéricos
-                            for col_name in row.index:
-                                if col_name in [nome_col, ccusto_col]:  # Pular colunas de texto
-                                    continue
-                                
-                                valor = row[col_name]
-                                if pd.isna(valor):
-                                    continue
-                                
-                                valor_str = str(valor).strip()
-                                # Verificar se é um valor numérico válido (pode ter hífen para DV)
-                                if valor_str and re.match(r'^[\d\-\.]+$', valor_str):
-                                    valor_norm = normalize_account(valor_str)
-                                    if valor_norm and len(valor_norm) >= 3:
-                                        valores_encontrados.append(valor_str)
-                            
-                            # Se encontrou valores, usar os primeiros 2
-                            if len(valores_encontrados) >= 2:
-                                if not conta_str:
-                                    conta_str = valores_encontrados[0]
-                                if not agencia_str:
-                                    agencia_str = valores_encontrados[1] if len(valores_encontrados) > 1 else valores_encontrados[0]
-                            elif len(valores_encontrados) == 1:
-                                # Só tem 1 valor, usar como conta
-                                if not conta_str:
-                                    conta_str = valores_encontrados[0]
-                                if not agencia_str:
-                                    # Tentar usar o mesmo valor como agência (pode estar duplicado)
-                                    agencia_str = valores_encontrados[0]
-                        
-                        # Se ainda não tem conta E agência, pular
-                        if not conta_str or not agencia_str:
-                            continue
-                        
-                        nome_str = clean_filename(str(nome).strip())
-                        ccusto_str = clean_filename(str(ccusto).strip())
-                        
-                        # Log se usou busca alternativa
-                        if busca_alternativa and valores_encontrados:
-                            if self.debug_mode_var.get():
-                                self.write_log(f"  📌 {nome_str}: Valores encontrados em colunas alternativas (Conta={conta_str}, Ag={agencia_str})")
-                        
-                        paginas, valores_invertidos = find_account_pages(conta_str, agencia_str, pages)
+            autenticacoes_ja_extraidas = set()
+            paginas_pendentes = []
+            todas_contas = [
+                {'conta': conta, 'agencia': agencia, 'nome': nome, 'ccusto': ccusto}
+                for conta, agencia, nome, ccusto in registrations[
+                    [conta_col, agencia_col, nome_col, ccusto_col]
+                ].itertuples(index=False, name=None)
+                if nome and ccusto and normalize_account(conta) and normalize_account(agencia)
+            ]
 
-                        if paginas:
-                            # Filtrar apenas páginas que ainda NÃO foram extraídas
-                            # Usa código de autenticação como chave primária (mais confiável que número de página)
-                            paginas_novas = []
-                            for pag in paginas:
-                                chave_pagina = f"{pdf_name}|{pag}"
-                                auth = pages[pag].get('auth_code')
-                                # Já extraído por autenticação?
-                                if auth and auth in autenticacoes_ja_extraidas:
-                                    continue
-                                # Já extraído por página (fallback para páginas sem auth code)?
-                                if chave_pagina in paginas_ja_extraidas:
-                                    continue
-                                paginas_novas.append(pag)
-
-                            # Se não há páginas novas, pular
-                            if not paginas_novas:
-                                continue
-
-                            # Criar subpasta para o centro de custo
-                            ccusto_folder = os.path.join(out_dir, ccusto_str)
-                            Path(ccusto_folder).mkdir(parents=True, exist_ok=True)
-
-                            # Tentar extrair o nome diretamente do conteúdo do PDF (primeira página com match)
-                            nome_no_pdf = None
-                            for pag in paginas_novas:
-                                nome_no_pdf = extract_name_from_page(pages[pag])
-                                if nome_no_pdf:
-                                    break
-
-                            # Usar nome do PDF se encontrado; caso contrário, usar nome da planilha
-                            if nome_no_pdf:
-                                nome_final = clean_filename(nome_no_pdf)
-                                if self.debug_mode_var.get():
-                                    self.write_log(f"  📝 Nome extraído do PDF: '{nome_no_pdf}' (planilha: '{nome_str}')")
-                            else:
-                                nome_final = nome_str
-
-                            # Salvar PDF na pasta do centro de custo (mantém prefixo de ccusto no nome)
-                            out = os.path.join(ccusto_folder, f"{ccusto_str}_{nome_final}.pdf")
-                            i = 1
-                            while os.path.exists(out):
-                                out = os.path.join(ccusto_folder, f"{ccusto_str}_{nome_final}_{i}.pdf")
-                                i += 1
-
-                            # Tentar criar o PDF com as páginas novas e obter quantas páginas foram gravadas
-                            pages_written = create_pdf(pdf_path, paginas_novas, out)
-                            if pages_written and pages_written > 0:
-                                # Registrar quais páginas tiveram match (apenas após gravação bem-sucedida)
-                                for pag in paginas_novas:
-                                    paginas_com_match.add(f"{pdf_name}|{pag}")
-                                    paginas_ja_extraidas.add(f"{pdf_name}|{pag}")
-                                    auth = pages[pag].get('auth_code')
-                                    if auth:
-                                        autenticacoes_ja_extraidas.add(auth)
-
-                                self.write_log(f"✓ {ccusto_str}/{ccusto_str}_{nome_final} (pág {[p+1 for p in paginas_novas]})")
-                                # Incrementar por número de páginas efetivamente escritas
-                                ok += int(pages_written)
-                                # Marcar que esta conta foi encontrada
-                                contas_encontradas.add(conta_str)
-                            else:
-                                nok += 1
-                    
-                    # Registrar PDF como processado
-                    if fingerprint:
-                        self.processed_pdfs[fingerprint] = {
-                            'nome': pdf_name,
-                            'data': time.strftime('%d/%m/%Y %H:%M:%S'),
-                            'extraidos': ok,
-                            'nao_encontrados': nok,
-                        }
-                        self.save_processed_pdfs()
-                    
-                    total_ok += ok
-                    total_nok += nok
-                    total_duplicates += duplicates
-                    
-                    self.write_log(f"✓ Comprovantes extraídos deste PDF: {ok}")
-                    
-                except Exception as e:
-                    self.write_log(f"❌ Erro ao processar {pdf_name}: {e}")
-            
-            # Calcular quantas páginas dos PDFs ficaram SEM match com a planilha
-            paginas_sem_match = total_paginas_pdfs - len(paginas_com_match)
-            
-            # Parar timer e calcular tempo total
-            elapsed = self.stop_timer()
-            time_str = self.format_time(elapsed)
-            
-            # Comprovantes nos PDFs que NÃO têm funcionário correspondente na planilha
-            nao_encontrados = []
-            
-            # Criar índice de contas+agência do Excel para busca rápida
-            # Chave: "conta_agencia" normalizada
-            # Também criar índice INVERTIDO para detectar inversões
-            contas_excel_set = set()
-            contas_excel_invertido_set = set()  # Para detectar inversões
-            contas_excel_conta_set = set()  # Índice apenas de contas (conta isolada)
-            for conta_info in todas_contas:
-                conta_norm = normalize_account(conta_info['conta'])
-                agencia_norm = normalize_account(conta_info['agencia'])
-                # Indexar conta isolada para permitir match apenas por conta
-                if conta_norm:
-                    contas_excel_conta_set.add(conta_norm)
-                if conta_norm and agencia_norm:
-                    # Usar combinação conta+agência como chave única
-                    contas_excel_set.add(f"{conta_norm}_{agencia_norm}")
-                    # Também adicionar versão invertida para detectar inversões na planilha
-                    contas_excel_invertido_set.add(f"{agencia_norm}_{conta_norm}")
-            
-            self.write_log(f"\n🔍 Analisando páginas sem match para identificar contas não cadastradas...")
-            
-            # Percorrer todos os PDFs e analisar CADA PÁGINA que não teve match
-            for pdf_name in pdf_files:
+            for idx, pdf_name in enumerate(pdf_files, 1):
                 pdf_path = os.path.join(pdf_folder, pdf_name)
-                try:
-                    pages = extract_pdf_pages(pdf_path)
-                    
-                    for page_num, page_data in pages.items():
-                        # Verificar se esta página teve match
-                        pagina_id = f"{pdf_name}|{page_num}"
-                        if pagina_id in paginas_com_match:
-                            continue  # Já foi extraída, pular
-                        
-                        # BUSCAR APENAS NA SEÇÃO "DADOS DA CONTA CREDITADA"
-                        credited_section = page_data.get('credited_section', '')
-                        
-                        # Se não encontrou a seção, pular esta página
-                        if not credited_section or len(credited_section) < 20:
-                            continue
-                        
-                        # Buscar especificamente o campo "Conta corrente:" seguido do número
-                        # Padrões possíveis: "Conta corrente: 94894 - 2", "Conta: 12345-6", "C/C: 12345-6"
-                        conta_patterns = [
-                            r'[Cc]onta\s*[Cc]orrente[:\s]+(\d{4,7}[\s\-]*\d?)',  # Conta corrente: 94894 - 2
-                            r'[Cc]/[Cc][:\s]+(\d{4,7}[\s\-]*\d?)',               # C/C: 12345-6
-                            r'[Cc]onta[:\s]+(\d{4,7}[\s\-]*\d?)',                # Conta: 12345-6
-                        ]
-                        
-                        # Buscar agência também
-                        agencia_patterns = [
-                            r'[Aa]g[eê]ncia[:\s]+(\d{3,5})',  # Agência: 6677
-                            r'[Aa]g[:\s]+(\d{3,5})',          # Ag: 6677
-                        ]
-                        
-                        melhor_conta = None
-                        for pattern in conta_patterns:
-                            match = re.search(pattern, credited_section)
-                            if match:
-                                melhor_conta = match.group(1).strip()
-                                break
-                        
-                        melhor_agencia = None
-                        for pattern in agencia_patterns:
-                            match = re.search(pattern, credited_section)
-                            if match:
-                                melhor_agencia = match.group(1).strip()
-                                break
-                        
-                        # Se não encontrou conta ou agência, pular
-                        if not melhor_conta or not melhor_agencia:
-                            continue
-                        
-                        # Normalizar conta e agência encontradas
-                        conta_norm = normalize_account(melhor_conta)
-                        agencia_norm = normalize_account(melhor_agencia)
-                        
-                        # Filtrar contas válidas (5-7 dígitos após normalização - contas geralmente têm 5+ dígitos)
-                        if not conta_norm or len(conta_norm) < 5 or len(conta_norm) > 7:
-                            continue
-                        
-                        # Filtrar agências válidas (3-5 dígitos)
-                        if not agencia_norm or len(agencia_norm) < 3 or len(agencia_norm) > 5:
-                            continue
-                        
-                        # Criar chave combinada conta+agência
-                        chave_pdf = f"{conta_norm}_{agencia_norm}"
-                        # Também criar chave invertida (caso na planilha esteja conta<->agência trocados)
-                        chave_pdf_invertida = f"{agencia_norm}_{conta_norm}"
-                        
-                        # Verificar se a combinação conta+agência está na planilha
-                        # Considera: combinação normal, combinação invertida, ou conta isolada
-                        esta_cadastrado = (
-                            chave_pdf in contas_excel_set or 
-                            chave_pdf_invertida in contas_excel_invertido_set or
-                            conta_norm in contas_excel_conta_set
-                        )
-                        
-                        if not esta_cadastrado:
-                            # Extrair um trecho do texto ao redor DA SEÇÃO CREDITADA
-                            pos = credited_section.find(melhor_conta)
-                            if pos != -1:
-                                start = max(0, pos - 80)
-                                end = min(len(credited_section), pos + 150)
-                                snippet = credited_section[start:end].replace('\n', ' ')
-                                snippet = ' '.join(snippet.split())
-                                if len(snippet) > 200:
-                                    snippet = snippet[:200] + "..."
-                            else:
-                                snippet = ' '.join(credited_section.split())[:200] + "..."
-                            
-                            nome_pdf = extract_name_from_page(page_data) or 'N/A'
-                            nao_encontrados.append({
-                                'pdf': pdf_name,
-                                'pagina': page_num + 1,
-                                'nome': nome_pdf,
-                                'conta': melhor_conta,
-                                'agencia': melhor_agencia,
-                                'conta_normalizada': conta_norm,
-                                'agencia_normalizada': agencia_norm,
-                                'trecho': snippet
-                            })
-                
-                except Exception as e:
-                    self.write_log(f"⚠️ Erro ao analisar {pdf_name}: {e}")
-                    continue
+                self.write_log(f"\n📄 Processando PDF {idx}/{len(pdf_files)}: {pdf_name}")
+                self.root.after(0, lambda i=idx, t=len(pdf_files): self.status_var.set(f"PDF {i}/{t}..."))
+                pages = extract_pdf_pages(pdf_path)
+                total_paginas_pdfs += len(pages)
+                paginas_extraidas = set()
+                ok = 0
 
-            # Gerar arquivo TXT com comprovantes que NÃO têm funcionário na planilha
+                for cadastro in todas_contas:
+                    paginas, invertidos = find_account_pages(cadastro['conta'], cadastro['agencia'], pages)
+                    paginas_novas = []
+                    for pag in paginas:
+                        auth = pages[pag].get('auth_code')
+                        if pag in paginas_extraidas or (auth and auth in autenticacoes_ja_extraidas):
+                            continue
+                        paginas_novas.append(pag)
+                        if auth:
+                            autenticacoes_ja_extraidas.add(auth)
+
+                    if not paginas_novas:
+                        continue
+
+                    ccusto = clean_filename(cadastro['ccusto'])
+                    ccusto_folder = results_dir / ccusto
+                    ccusto_folder.mkdir(exist_ok=True)
+                    nome = next(
+                        (name for pag in paginas_novas if (name := extract_name_from_page(pages[pag]))),
+                        cadastro['nome'],
+                    )
+                    nome = clean_filename(nome)
+                    if self.debug_mode_var.get():
+                        self.write_log(
+                            f"  📝 {nome} (planilha: {cadastro['nome']})"
+                            f"{' | Conta e agência invertidas' if invertidos else ''}"
+                        )
+                    out = ccusto_folder / f"{ccusto}_{nome}.pdf"
+                    suffix = 1
+                    while out.exists():
+                        out = ccusto_folder / f"{ccusto}_{nome}_{suffix}.pdf"
+                        suffix += 1
+
+                    pages_written = create_pdf(pdf_path, paginas_novas, str(out))
+                    if pages_written != len(paginas_novas):
+                        raise OSError(f"Falha ao gravar as páginas de {pdf_name} para {nome}.")
+                    staged_files[pdf_name].append(out)
+                    paginas_extraidas.update(paginas_novas)
+                    ok += pages_written
+
+                for page_num, page_data in pages.items():
+                    if page_num not in paginas_extraidas and page_data.get('credited_section'):
+                        paginas_pendentes.append((pdf_name, page_num, page_data))
+
+                total_ok += ok
+                self.write_log(f"✓ Comprovantes extraídos deste PDF: {ok}")
+
+            nao_encontrados = []
+            for pdf_name, page_num, page_data in paginas_pendentes:
+                auth = page_data.get('auth_code')
+                if auth and auth in autenticacoes_ja_extraidas:
+                    continue
+                conta, agencia = extract_bank_fields(page_data['credited_section'])
+                if not conta or not agencia:
+                    continue
+                nome = extract_name_from_page(page_data) or 'N/A'
+                cadastro = find_best_planilha_match(nome, todas_contas) if nome != 'N/A' else None
+                nao_encontrados.append({
+                    'pdf': pdf_name,
+                    'pagina': page_num + 1,
+                    'nome': nome,
+                    'conta': conta,
+                    'agencia': agencia,
+                    'planilha_nome': cadastro['nome'] if cadastro else None,
+                    'planilha_conta': cadastro['conta'] if cadastro else None,
+                    'planilha_agencia': cadastro['agencia'] if cadastro else None,
+                    'planilha_ccusto': cadastro['ccusto'] if cadastro else None,
+                })
+
+            report = None
             if nao_encontrados:
-                try:
-                    txt_path = os.path.join(out_dir, f"comprovantes_sem_funcionario_{time.strftime('%Y%m%d_%H%M%S')}.txt")
-                    with open(txt_path, 'w', encoding='utf-8') as f:
-                        f.write("="*80 + "\n")
-                        f.write("RELATÓRIO DE COMPROVANTES SEM FUNCIONÁRIO NA PLANILHA\n")
-                        f.write("="*80 + "\n")
-                        f.write(f"Data/Hora: {time.strftime('%d/%m/%Y %H:%M:%S')}\n")
-                        f.write(f"PDFs processados: {len(pdf_files)}\n")
-                        f.write(f"Comprovantes extraídos com sucesso: {total_ok}\n")
-                        f.write(f"Comprovantes SEM funcionário na planilha: {len(nao_encontrados)}\n")
-                        f.write("="*80 + "\n\n")
-                        f.write("ESTES SÃO COMPROVANTES QUE EXISTEM NOS PDFs MAS NÃO TÊM\n")
-                        f.write("FUNCIONÁRIO CORRESPONDENTE CADASTRADO NA PLANILHA:\n")
+                report = results_dir / f"comprovantes_sem_funcionario_{time.strftime('%Y%m%d_%H%M%S')}.txt"
+                with report.open('w', encoding='utf-8') as f:
+                    f.write("="*80 + "\n")
+                    f.write("RELATÓRIO DE COMPROVANTES SEM FUNCIONÁRIO NA PLANILHA\n")
+                    f.write("="*80 + "\n")
+                    f.write(f"Data/Hora: {time.strftime('%d/%m/%Y %H:%M:%S')}\n")
+                    f.write(f"PDFs processados: {len(pdf_files)}\n")
+                    f.write(f"Comprovantes extraídos com sucesso: {total_ok}\n")
+                    f.write(f"Comprovantes SEM funcionário na planilha: {len(nao_encontrados)}\n")
+                    f.write("="*80 + "\n\n")
+                    f.write("ESTES SÃO COMPROVANTES QUE EXISTEM NOS PDFs MAS NÃO TÊM\n")
+                    f.write("FUNCIONÁRIO CORRESPONDENTE CADASTRADO NA PLANILHA:\n")
+                    f.write("-"*80 + "\n\n")
+
+                    for idx, item in enumerate(nao_encontrados, 1):
+                        f.write(f"{idx}. PDF: {item['pdf']}\n")
+                        f.write(f"   Página: {item['pagina']}\n")
+                        f.write(f"   Nome (encontrado no comprovante): {item.get('nome', 'N/A')}\n")
+                        f.write(f"   Conta encontrada no comprovante: {item['conta']}\n")
+                        f.write(f"   Agência encontrada no comprovante: {item.get('agencia', 'N/A')}\n")
+                        if item.get('planilha_nome'):
+                            f.write(f"   --\n")
+                            f.write(f"   Nome mais parecido cadastrado na planilha: {item['planilha_nome']}\n")
+                            f.write(f"   Conta cadastrada na planilha: {item['planilha_conta']}\n")
+                            f.write(f"   Agência cadastrada na planilha: {item['planilha_agencia']}\n")
+                            f.write(f"   Centro de custo na planilha: {item['planilha_ccusto']}\n")
+                            f.write(f"   Status: Nome parecido encontrado, mas Conta/Agência do comprovante NÃO batem com a planilha\n")
+                        else:
+                            f.write(f"   Status: Conta ou Agência NÃO cadastrada na planilha (nenhum nome parecido encontrado)\n")
                         f.write("-"*80 + "\n\n")
 
-                        for idx, item in enumerate(nao_encontrados, 1):
-                            f.write(f"{idx}. PDF: {item['pdf']}\n")
-                            f.write(f"   Página: {item['pagina']}\n")
-                            f.write(f"   Nome: {item.get('nome', 'N/A')}\n")
-                            f.write(f"   Conta encontrada: {item['conta']}\n")
-                            f.write(f"   Agência encontrada: {item.get('agencia', 'N/A')}\n")
-                            f.write(f"   Status: Conta ou Agência NÃO cadastrada na planilha\n")
-                            f.write("-"*80 + "\n\n")
-                        
-                        f.write("\n" + "="*80 + "\n")
-                        f.write("O QUE FAZER:\n")
-                        f.write("="*80 + "\n")
-                        f.write("1. Verifique se estas contas deveriam estar cadastradas na planilha\n")
-                        f.write("2. Adicione os funcionários faltantes na planilha se necessário\n")
-                        f.write("3. Ou ignore se forem contas inválidas/irrelevantes\n")
-                        f.write("4. Reprocesse após atualizar a planilha\n")
-                        f.write("="*80 + "\n")
+                    f.write("\n" + "="*80 + "\n")
+                    f.write("O QUE FAZER:\n")
+                    f.write("="*80 + "\n")
+                    f.write("1. Se aparecer um nome parecido cadastrado na planilha, compare a\n")
+                    f.write("   Conta/Agência do comprovante com a Conta/Agência da planilha:\n")
+                    f.write("   provavelmente há um erro de digitação em uma das duas.\n")
+                    f.write("2. Se nenhum nome parecido foi encontrado, verifique se o funcionário\n")
+                    f.write("   deveria estar cadastrado e adicione-o na planilha se necessário\n")
+                    f.write("3. Ou ignore se forem contas inválidas/irrelevantes\n")
+                    f.write("4. Reprocesse após atualizar a planilha\n")
+                    f.write("="*80 + "\n")
 
-                    self.write_log(f"📄 Relatório salvo: {os.path.basename(txt_path)}")
-                except Exception as e:
-                    self.write_log(f"⚠️ Erro ao gerar relatório: {e}")
-            
+            if any(
+                fingerprint != self.get_pdf_fingerprint(os.path.join(pdf_folder, name))
+                for name, fingerprint in fingerprints.items()
+            ):
+                raise OSError("Um PDF foi alterado durante o processamento. Execute novamente.")
+            if hashlib.sha256(excel_path.read_bytes()).hexdigest() != sheet_revision:
+                raise OSError("A planilha foi alterada durante o processamento. Execute novamente.")
+
+            report_name = self.publish_results(
+                out_dir, workspace, staged_files, report, previous, scope, inputs
+            )
+            if report_name:
+                self.write_log(f"📄 Relatório salvo: {report_name}")
+            time_str = self.format_time(self.stop_timer())
+
             self.write_log("\n" + "="*50)
             self.write_log("📊 RESUMO DO PROCESSAMENTO")
             self.write_log("="*50)
-            self.write_log(f"📂 PDFs processados: {len(novos_pdfs)}")
+            self.write_log(f"📂 PDFs processados: {len(pdf_files)}")
             self.write_log(f"📄 Total de páginas/comprovantes: {total_paginas_pdfs}")
             self.write_log(f"")
             self.write_log(f"✓ Comprovantes extraídos (com match): {total_ok} páginas")
@@ -2888,8 +2758,6 @@ class App:
             self.write_log(f"")
             if nao_encontrados:
                 self.write_log(f"📝 Relatório de páginas sem funcionário salvo em TXT")
-            if total_duplicates > 0:
-                self.write_log(f"⚠️ Comprovantes em múltiplas páginas: {total_duplicates}")
             self.write_log(f"⏱️ Tempo total: {time_str}")
             self.write_log("="*50)
             
@@ -2933,13 +2801,15 @@ class App:
             err_msg = str(e)
             self.root.after(0, lambda m=err_msg: messagebox.showerror("Erro", m))
         finally:
-            # Limpar cache de PDFs para liberar memória
-            if hasattr(self, '_pdf_cache'):
-                self._pdf_cache.clear()
-            
-            self.root.after(0, self.finish)
+            try:
+                resources.close()
+                if hasattr(self, '_pdf_cache'):
+                    self._pdf_cache.clear()
+            finally:
+                self.root.after(0, self.finish)
     
     def finish(self):
+        self.processing = False
         self.prog.stop()
         self.prog.set(0)
         self.btn.configure(state='normal')

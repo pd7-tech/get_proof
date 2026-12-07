@@ -1,42 +1,48 @@
 @echo off
-REM Script para criar executável do Extrator de Comprovantes para Windows
+REM Gera o programa (pasta dist\PD7Lab_ExtractorPDF) e, se o Inno Setup 6
+REM estiver instalado, o instalador em dist\.
 
 echo ====================================
-echo Criando executavel para Windows...
+echo Gerando o programa para Windows...
 echo ====================================
 echo.
 
-REM Verificar se ambiente virtual existe
 if not exist "venv" (
     echo Criando ambiente virtual...
     python -m venv venv
 )
-
-REM Ativar ambiente virtual
-echo Ativando ambiente virtual...
 call venv\Scripts\activate.bat
 
-REM Instalar dependências
 echo Instalando dependencias...
-pip install --upgrade pip
-pip install pandas openpyxl xlrd PyPDF2 pdfplumber Pillow customtkinter darkdetect pyinstaller
+python -m pip install --upgrade pip
+pip install -r requirements.txt -r requirements-dev.txt
 
-REM Criar executável
-echo Compilando executavel...
-pyinstaller build_windows.spec
+echo Rodando os testes...
+python -m pytest -q tests
+if errorlevel 1 (
+    echo Testes falharam. Build cancelado.
+    goto fim
+)
 
-REM Desativar ambiente virtual
-deactivate
+echo Gerando a pasta do programa...
+pyinstaller --noconfirm build_windows.spec
+if errorlevel 1 goto fim
 
-echo.
-echo ====================================
-echo Executavel criado com sucesso!
-echo ====================================
-echo.
-echo Localizacao: dist\PD7Lab_ExtractorPDF.exe
-echo.
-echo Para distribuir:
-echo   - Copie o arquivo dist\PD7Lab_ExtractorPDF.exe para outras maquinas Windows
-echo   - Duplo clique no .exe para executar
+for /f %%v in ('python -c "from extrator.config import VERSAO; print(VERSAO)"') do set VERSAO=%%v
+
+set ISCC="%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
+if exist %ISCC% (
+    echo Gerando o instalador %VERSAO%...
+    %ISCC% /DAppVersion=%VERSAO% installer.iss
+    echo.
+    echo Instalador: dist\PD7Lab_Extrator_Instalador_%VERSAO%.exe
+) else (
+    echo Inno Setup 6 nao encontrado: instalador nao gerado.
+    echo Baixe em https://jrsoftware.org/isinfo.php
+    echo Programa sem instalador: dist\PD7Lab_ExtractorPDF\PD7Lab_ExtractorPDF.exe
+)
+
+:fim
+call venv\Scripts\deactivate.bat
 echo.
 pause

@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+build/
+dist/
+pdfs_processados.json
+pdfs_processados.lock
+# Dados reais de teste (nomes e contas de funcionários): nunca versionar.
+tests/amostra/

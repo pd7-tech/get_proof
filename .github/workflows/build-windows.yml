@@ -4,6 +4,8 @@ on:
   workflow_dispatch: {}
   push:
     branches: [ main ]
+  pull_request:
+    branches: [ main ]
 
 jobs:
   build-windows:
@@ -15,42 +17,49 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      - name: Upgrade pip
-        run: python -m pip install --upgrade pip
 
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          if (Test-Path 'requirements.txt') {
-            pip install -r requirements.txt
-          } else {
-            pip install pyinstaller pandas openpyxl xlrd pdfplumber PyPDF2 Pillow customtkinter darkdetect
-          }
-        shell: powershell
+          pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Build exe with PyInstaller
+      - name: Read version
+        id: versao
         shell: bash
+        run: echo "versao=$(python -c 'from extrator.config import VERSAO; print(VERSAO)')" >> "$GITHUB_OUTPUT"
+
+      - name: Run tests
+        run: python -m pytest -q tests
+
+      - name: Build app folder with PyInstaller
+        run: pyinstaller --noconfirm build_windows.spec
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        shell: pwsh
         run: |
-          # Use build_windows.spec que já inclui as logos
-          pyinstaller --noconfirm build_windows.spec
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=${{ steps.versao.outputs.versao }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: List dist
-        run: dir dist || true
+      - name: Build portable ZIP
+        shell: pwsh
+        run: Compress-Archive -Path dist\PD7Lab_ExtractorPDF -DestinationPath "dist\PD7Lab_Extrator_Portatil_${{ steps.versao.outputs.versao }}.zip"
 
-      - name: Upload artifact
+      - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: PD7Lab_ExtractorPDF_v1.0.0
-          path: |
-            dist/PD7Lab_ExtractorPDF.exe
+          name: PD7Lab_Extrator_Instalador_${{ steps.versao.outputs.versao }}
+          path: dist/PD7Lab_Extrator_Instalador_${{ steps.versao.outputs.versao }}.exe
+          if-no-files-found: error
 
-      - name: ZIP dist (fallback)
-        if: failure() || always()
-        shell: bash
-        run: |
-          # Ensure artifact exists even if exe is not available by zipping the dist folder
-          if [ -d dist ]; then zip -r dist.zip dist || true; fi
+      - name: Upload portable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: PD7Lab_Extrator_Portatil_${{ steps.versao.outputs.versao }}
+          path: dist/PD7Lab_Extrator_Portatil_${{ steps.versao.outputs.versao }}.zip
+          if-no-files-found: error

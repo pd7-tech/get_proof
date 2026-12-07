@@ -29,6 +29,8 @@ a = Analysis(
         'PIL.ImageTk',
         'customtkinter',
         'darkdetect',
+        'pypdf',
+        'extrator.ui.app',
     ] + ctk_hiddenimports + plumber_hiddenimports,
     hookspath=[],
     hooksconfig={},

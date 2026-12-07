@@ -1,7 +1,7 @@
 pandas
 openpyxl
 xlrd
-PyPDF2
+pypdf
 pdfplumber
 Pillow
 customtkinter

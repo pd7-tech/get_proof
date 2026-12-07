@@ -17,8 +17,8 @@ O **Extrator de Comprovantes PDF** é uma ferramenta que automatiza a extração
 
 ### O que você precisa ter:
 
-1. **Windows** (Windows 7 ou superior)
-3. **Arquivos necessários:**
+1. **Windows** 10 ou 11 (64 bits)
+2. **Arquivos necessários:**
    - Pasta com os **PDFs dos comprovantes**
    - **Planilha Excel** (.xlsx ou .xls) com os dados dos funcionários
 
@@ -32,6 +32,7 @@ Sua planilha deve ter **obrigatoriamente** estas colunas (o nome pode variar um 
 | **Agência** | "Agencia", "Agência", "Ag" | ✅ Sim |
 | **Nome** | "Nome", "Nome Social", "Funcionario" | ✅ Sim |
 | **Centro de Custo** | "Descrição Ccusto", "CCusto", "Setor" | ✅ Sim |
+| **Situação** | "Situação" | Não (só usada para ocultar demitidos) |
 
 **Exemplo de planilha:**
 
@@ -46,55 +47,51 @@ Sua planilha deve ter **obrigatoriamente** estas colunas (o nome pode variar um 
 
 ## ▶️ Como Executar
 
-### Método: Duplo Clique
+Dê um **duplo clique** em `PD7Lab_ExtractorPDF.exe`. Não é preciso instalar Python nem nada além do programa.
 
-1. Localize o arquivo `get_proof.py`
-2. Dê um **duplo clique** no arquivo
-3. A janela do programa irá abrir automaticamente
+O programa lembra as pastas e a planilha usadas na última vez.
 
 ## 📖 Como Usar o Programa
 
 ### Tela Principal
 
-Quando o programa abrir, você verá uma janela com 3 campos principais:
-
 ```
-┌─────────────────────────────────────────────────┐
-│   📁 Arquivos                                   │
-├─────────────────────────────────────────────────┤
-│ Pasta PDFs:        [___________] [Procurar...]  │
-│ Planilha Excel:    [___________] [Procurar...]  │
-│ Pasta de Saída:    [___________] [Procurar...]  │
-└─────────────────────────────────────────────────┘
+┌──────────────────────────────────────────────────────────────────┐
+│ PD7 Lab  Extrator de Comprovantes PDF          [⚙ Opções]  [☾]  │
+├──────────────────────────────────────────────────────────────────┤
+│ ① PDFs dos comprovantes   [_____________] [Escolher…] ✓ 4 PDFs   │
+│ ② Planilha de funcionários[_____________] [Escolher…] ✓ 2.327 …  │
+│      2.179 com dados bancários · 68 centros de custo · …         │
+│ ③ Pasta de saída          [_____________] [Escolher…] ✓          │
+│                                                                  │
+│ [▶ Processar]  ███████████░░░░  Lendo páginas 230/631 · faltam ~8s│
+├──────────────────────────────────────────────────────────────────┤
+│  561 Extraídos   754 Funcionários sem comprovante   69 Sem cadastro│
+│  [Filtrar…]                                                      │
+│  ┌ Extraídos ┬ Sem comprovante ┬ Sem cadastro ┐                  │
+│  │ tabela com os resultados                    │                  │
+│  [Busca assistida] [Abrir pasta] [Exportar Excel] [Enviar p/ Drive]│
+│ ▸ Detalhes do processamento                                      │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
-### Passo 1: Selecionar a Pasta com os PDFs
+### Passo 1: Escolher a pasta com os PDFs
 
-1. Clique no botão **"Procurar..."** ao lado de "Pasta PDFs"
-2. Navegue até a pasta onde estão seus arquivos PDF
-3. Selecione a pasta e clique em "Selecionar Pasta"
-4. O programa mostrará quantos PDFs foram encontrados
+Clique em **Escolher…** na linha ①. Ao lado aparece quantos PDFs foram encontrados (ex.: `✓ 4 PDFs`).
 
-### Passo 2: Selecionar a Planilha Excel
+### Passo 2: Escolher a planilha
 
-1. Clique no botão **"Procurar..."** ao lado de "Planilha Excel"
-2. Navegue até o arquivo Excel (.xlsx ou .xls)
-3. Selecione o arquivo e clique em "Abrir"
-4. O programa validará automaticamente as colunas
+Clique em **Escolher…** na linha ②. O programa lê a planilha e mostra quantos funcionários e centros de custo encontrou. Se aparecer `✗ Colunas não reconhecidas`, veja a FAQ 6.
 
-### Passo 3: Escolher a Pasta de Saída
+### Passo 3: Escolher a pasta de saída
 
-1. Clique no botão **"Procurar..."** ao lado de "Pasta de Saída"
-2. Escolha onde os comprovantes extraídos serão salvos
-3. Ou deixe o padrão: `comprovantes_extraidos`
-
-> 💡 **Dica:** Se a pasta não existir, o programa irá criá-la automaticamente
+Clique em **Escolher…** na linha ③. Se você não escolher, o programa usa `comprovantes_extraidos` dentro da pasta dos PDFs. Se a pasta não existir, ela é criada.
 
 ### Passo 4: Processar
 
-1. Clique no botão **"▶ PROCESSAR COMPROVANTES"**
-2. Aguarde o processamento (um cronômetro mostrará o tempo)
-3. Acompanhe o progresso no **Log de Processamento**
+1. Clique em **▶ Processar**
+2. A barra mostra o andamento e o tempo que falta
+3. Para interromper, clique em **Cancelar**: nenhum arquivo da pasta de saída é alterado
 
 ---
 
@@ -102,82 +99,81 @@ Quando o programa abrir, você verá uma janela com 3 campos principais:
 
 ### Arquivos Gerados
 
-Os comprovantes são salvos com o seguinte formato de nome:
+Os comprovantes são salvos numa pasta para cada centro de custo:
 
 ```
-<CentroDeCusto>_<NomeFuncionario>.pdf
+<Pasta de saída>/<Centro de custo>/<Centro de custo>_<Nome do funcionário>.pdf
 ```
+
+O nome do funcionário é o que aparece no comprovante. Se o comprovante não tiver nome, é usado o nome da planilha.
 
 **Exemplos:**
-- `TI-Tecnologia_JoaoSilva.pdf`
-- `RH-RecursosHumanos_MariaSantos.pdf`
-- `FIN-Financeiro_PedroOliveira.pdf`
+- `BACK OFFICE/BACK OFFICE_JOAO DA SILVA.pdf`
+- `KLACON/KLACON_MARIA SANTOS.pdf`
 
-### Relatórios Gerados
+### Resultados na tela
 
-#### 1. **Log de Processamento** (na tela)
+Ao terminar, a parte de baixo da tela mostra três abas:
 
-Mostra em tempo real:
-- ✓ Comprovantes encontrados e extraídos
-- ⚠️ Avisos sobre duplicatas
-- ❌ Erros encontrados
+| Aba | O que mostra |
+|-----|--------------|
+| **Extraídos** | Cada comprovante separado, com o arquivo gerado e a página de origem. Duplo clique abre o PDF. |
+| **Sem comprovante** | Funcionários da planilha cujo comprovante não foi encontrado nos PDFs. Duplo clique abre a busca assistida. |
+| **Sem cadastro** | Comprovantes que estão nos PDFs, mas cuja conta não está na planilha, com o nome mais parecido cadastrado. |
 
-#### 2. **Arquivo de Não Encontrados** (se houver)
+- Use o campo **Filtrar** para procurar por nome, conta ou centro de custo.
+- Na aba **Sem comprovante**, a opção **Ocultar demitidos** (ligada por padrão) esconde quem tem "Demitido" ou "Desligado" na coluna **Situação** da planilha. Essa coluna é opcional: sem ela, todos aparecem.
+- **Exportar Excel** salva as três listas numa planilha, uma aba para cada.
+- **Detalhes do processamento** mostra o log completo.
 
-Se algum comprovante não for localizado, um arquivo TXT será criado:
+### Arquivo de comprovantes sem cadastro
+
+Quando há comprovantes sem funcionário na planilha, o programa também salva na pasta de saída:
 
 ```
-comprovantes_nao_encontrados_<data>_<hora>.txt
+comprovantes_sem_funcionario_<data>_<hora>.txt
 ```
 
-Este arquivo lista:
-- Conta, Nome e Centro de Custo dos não encontrados
-- Motivo provável (conta não encontrada, nome diferente, etc.)
-- Sugestões para resolver o problema
+Esse arquivo pode ser aberto depois na **Busca assistida**.
 
-#### 3. **Histórico de Processamento**
+### Histórico de Processamento
 
-O programa lê o Excel ao iniciar cada processamento. Quando a planilha ou os PDFs mudam, ele reprocessa os PDFs da pasta selecionada e substitui os comprovantes registrados para esses arquivos na mesma pasta de saída. O relatório de pendências é atualizado junto.
+O programa lê a planilha a cada processamento. Quando a planilha ou os PDFs mudam, ele reprocessa os PDFs da pasta e substitui os comprovantes gerados antes para esses arquivos na mesma pasta de saída. Se nada mudou, ele avisa e mostra o resultado da última execução.
 
-O arquivo `pdfs_processados.json` guarda as entradas e os comprovantes gerados. Na primeira execução após atualizar de uma versão que ainda não registrava os arquivos de saída, escolha uma pasta de saída vazia para evitar misturar os resultados.
+O histórico fica em `%APPDATA%\PD7Lab\ExtratorPDF\pdfs_processados.json`. Antes da versão 1.1 ele ficava ao lado do programa; na primeira execução ele é copiado para o novo local.
+
+### Leitura mais rápida ao reprocessar
+
+O programa guarda o texto já lido de cada PDF. Se você alterar só a planilha e processar de novo, os PDFs não precisam ser lidos outra vez e o processamento fica bem mais rápido. Esse cache é apagado sozinho depois de 60 dias sem uso.
 
 ---
 
 ## ⚙️ Opções Avançadas
 
-### Ignorar Histórico (Forçar Reprocessamento)
+Clique em **⚙ Opções**, no canto superior direito.
 
-Se você quiser reprocessar PDFs que já foram processados anteriormente:
+| Opção | Para que serve |
+|-------|----------------|
+| **Refazer tudo na próxima execução** | Processa de novo mesmo que nada tenha mudado. |
+| **Modo debug** | Mostra no log cada funcionário encontrado (útil para investigar problemas). |
+| **Limpar histórico de processamento** | Faz a próxima execução refazer tudo. Os comprovantes já gerados continuam registrados e serão substituídos. |
+| **Limpar cache de leitura dos PDFs** | Apaga o texto guardado dos PDFs. Os PDFs serão lidos de novo na próxima execução. |
+| **Abrir pasta de dados do programa** | Abre a pasta onde ficam o histórico, o cache e as preferências. |
 
-1. Marque a opção **"Ignorar histórico (forçar reprocessamento)"**
-2. Clique em **"▶ PROCESSAR COMPROVANTES"**
+O botão **☾ / ☀** alterna entre tema claro e escuro.
 
-### Modo Debug
+### Busca Assistida
 
-Para desenvolvedores ou troubleshooting:
+Use quando um comprovante não foi encontrado:
 
-1. Marque a opção **"🔧 Debug"**
-2. O log mostrará detalhes técnicos da busca
+- **Pela aba Sem comprovante:** dê duplo clique no funcionário.
+- **Pelo botão Busca assistida:** escolha entre o arquivo TXT de uma execução anterior ou a planilha completa.
 
-### Limpar Histórico
+Depois:
 
-Para forçar um novo processamento, limpe o histórico. O programa preserva o registro dos comprovantes gerados para poder substituí-los na próxima execução.
-
-1. Clique no botão **"🗑️ Limpar Histórico"**
-2. Confirme a operação
-
-### Buscar Não Encontrados
-
-Se alguns comprovantes não foram encontrados:
-
-1. Clique em **"🔍 Buscar Não Encontrados"**
-2. Escolha entre:
-   - **Arquivo TXT**: Carregar lista de não encontrados anterior
-   - **Planilha Excel**: Buscar todos os registros novamente
-3. Uma nova janela abrirá com busca assistida
-4. Selecione um item e clique em **"🔍 Buscar"**
-5. O programa tentará localizar com critérios mais flexíveis
-6. Se encontrar, clique em **"✓ Extrair Selecionados"**
+1. Selecione um item e clique em **🔍 Buscar**
+2. O programa procura com critérios mais flexíveis (conta, nome completo, partes do nome)
+3. Se encontrar, clique em **✓ Extrair Selecionados**: o arquivo é salvo com o sufixo `_manual`
 
 ---
 
@@ -207,35 +203,19 @@ Se os arquivos estão no **OneDrive ou Google Drive**:
 3. Aguarde o download completo
 4. Ou mova os PDFs para uma pasta local (fora da nuvem)
 
-### 3. O programa está demorando muito. É normal?
+### 3. Quanto tempo demora?
 
-**Sim!** O tempo depende de:
+O tempo depende da quantidade de páginas e da velocidade do computador. A barra de progresso mostra quanto falta.
 
-- Quantidade de PDFs
-- Tamanho dos arquivos
-- Quantidade de páginas
-- Velocidade do computador
-
-**Estimativa:**
-- 10 PDFs com 100 páginas cada = ~2-5 minutos
-- 50 PDFs com 500 páginas cada = ~10-20 minutos
+**Referência:** cerca de 630 páginas levam de 15 a 30 segundos na primeira vez. Ao reprocessar depois de alterar só a planilha, leva cerca de metade disso.
 
 ### 4. Posso cancelar o processamento?
 
-**Não recomendado**, mas você pode:
+**Sim.** Clique em **Cancelar** (ou feche a janela e confirme). Os comprovantes só são gravados na pasta de saída no fim do processamento, então ao cancelar **nada é alterado**: a pasta continua como estava antes.
 
-1. Fechar a janela do programa (X)
-2. Os comprovantes já extraídos serão mantidos
-3. Na próxima execução, o programa continuará de onde parou
+### 5. Apareceram arquivos com `_1`, `_2` no nome
 
-### 5. O programa extraiu comprovantes duplicados
-
-Isso acontece quando:
-
-- O mesmo comprovante aparece em múltiplas páginas do PDF
-- O programa salva todos com sufixo `_dup1`, `_dup2`, etc.
-
-**É normal!** Revise manualmente e delete as duplicatas.
+Isso acontece quando dois comprovantes diferentes geram o mesmo nome de arquivo (por exemplo, dois pagamentos para a mesma pessoa no mesmo centro de custo). Um mesmo comprovante (mesmo código de autenticação) nunca é extraído duas vezes.
 
 ### 6. Erro: "Colunas não encontradas no Excel"
 
@@ -271,23 +251,6 @@ Ou adicione um apóstrofo antes: `'0001`
 
 ## 🛠️ Solução de Problemas
 
-### Erro: "pip não é reconhecido"
-
-**Causa:** Python não está no PATH
-
-**Solução:**
-1. Desinstale o Python
-2. Reinstale marcando **"Add Python to PATH"**
-
-### Erro: "ModuleNotFoundError: No module named 'pandas'"
-
-**Causa:** Dependências não instaladas
-
-**Solução:**
-```bash
-pip install pandas openpyxl xlrd PyPDF2 pdfplumber
-```
-
 ### Erro ao abrir PDFs grandes
 
 **Causa:** Pouca memória RAM
@@ -296,10 +259,10 @@ pip install pandas openpyxl xlrd PyPDF2 pdfplumber
 1. Feche outros programas
 2. Processe em lotes menores (dividir PDFs em pastas)
 
-### Programa trava ou fecha sozinho
+### Programa fecha sozinho
 
 **Solução:**
-1. Execute pelo Prompt de Comando para ver erros
+1. Veja o arquivo `pd7lab_error.txt` na sua pasta de usuário (`C:\Users\<seu usuário>`)
 2. Verifique se os PDFs não estão corrompidos
 3. Tente processar um PDF por vez para identificar o problema
 
@@ -309,7 +272,7 @@ pip install pandas openpyxl xlrd PyPDF2 pdfplumber
 
 ### Precisa de ajuda?
 
-1. Verifique o **arquivo de log** na tela do programa
+1. Abra **Detalhes do processamento** na tela do programa
 2. Consulte o **arquivo TXT de não encontrados**
 3. Leia novamente este manual
 
@@ -362,8 +325,8 @@ Antes de processar, verifique:
 
 ## 📅 Versão
 
-**Versão:** 1.0  
-**Última atualização:** Dezembro 2025
+**Versão:** 1.1  
+**Última atualização:** Dezembro 2026
 
 ---
 

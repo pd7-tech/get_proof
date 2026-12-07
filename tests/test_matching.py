@@ -100,3 +100,22 @@ def test_campos_do_comprovante():
     pagina = montar_pagina(texto)
     assert pagina['auth_code'] == ref.extract_auth_code(texto)
     assert pagina['numbers'] == ref.normalize_account(texto)
+
+
+def test_aviso_de_pasta_de_saida_com_arquivos_desconhecidos(tmp_path):
+    from extrator.historico import Historico
+    from extrator.processamento import Parametros, escopo, saida_tem_arquivos_desconhecidos
+    from extrator.textos import normalize_path
+
+    pdfs, saida = tmp_path / 'pdfs', tmp_path / 'saida'
+    pdfs.mkdir()
+    historico = Historico(tmp_path / 'historico.json')
+    params = Parametros(str(pdfs), 'planilha.xlsx', str(saida))
+
+    assert not saida_tem_arquivos_desconhecidos(params, historico)  # pasta ainda não existe
+    saida.mkdir()
+    assert not saida_tem_arquivos_desconhecidos(params, historico)  # pasta vazia
+    (saida / 'antigo.pdf').write_bytes(b'%PDF')
+    assert saida_tem_arquivos_desconhecidos(params, historico)      # arquivos de outra execução
+    historico.salvar({escopo(normalize_path(str(pdfs)), normalize_path(str(saida))): {'files': {}}})
+    assert not saida_tem_arquivos_desconhecidos(params, historico)  # execução registrada

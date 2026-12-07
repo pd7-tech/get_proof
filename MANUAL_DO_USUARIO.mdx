@@ -17,7 +17,7 @@ O **Extrator de Comprovantes PDF** é uma ferramenta que automatiza a extração
 
 ### O que você precisa ter:
 
-1. **Windows** 10 ou 11 (64 bits)
+1. **Windows** 10 ou 11 (64 bits) — não precisa de permissão de administrador
 2. **Arquivos necessários:**
    - Pasta com os **PDFs dos comprovantes**
    - **Planilha Excel** (.xlsx ou .xls) com os dados dos funcionários
@@ -45,11 +45,23 @@ Sua planilha deve ter **obrigatoriamente** estas colunas (o nome pode variar um 
 > ⚠️ **Importante:** Mantenha os zeros à esquerda na conta e agência (ex: "0001" e não "1")
 
 
+## 💿 Como Instalar
+
+1. Dê um **duplo clique** em `PD7Lab_Extrator_Instalador_<versão>.exe`
+2. Clique em **Avançar** até concluir. Não é preciso senha de administrador.
+3. O programa aparece no **menu Iniciar** como **PD7Lab Extrator de Comprovantes** (e na Área de Trabalho, se você marcar essa opção)
+
+Para **atualizar**, rode o instalador da versão nova: o histórico e as preferências são mantidos.
+
+Para **desinstalar**, use *Configurações → Aplicativos* do Windows.
+
+> ⚠️ **Aviso "O Windows protegeu o computador"**: o instalador ainda não tem assinatura digital, então o Windows pode mostrar esse aviso. Clique em **Mais informações → Executar assim mesmo**. O aviso aparece só na instalação.
+
+**Sem permissão para instalar?** Use a versão portátil: extraia `PD7Lab_Extrator_Portatil_<versão>.zip` numa pasta do computador (fora do OneDrive) e abra `PD7Lab_ExtractorPDF.exe` **dentro dessa pasta**. Não mova o `.exe` para fora dela.
+
 ## ▶️ Como Executar
 
-Dê um **duplo clique** em `PD7Lab_ExtractorPDF.exe`. Não é preciso instalar Python nem nada além do programa.
-
-O programa lembra as pastas e a planilha usadas na última vez.
+Abra **PD7Lab Extrator de Comprovantes** pelo menu Iniciar. O programa lembra as pastas e a planilha usadas na última vez.
 
 ## 📖 Como Usar o Programa
 
@@ -140,7 +152,9 @@ Esse arquivo pode ser aberto depois na **Busca assistida**.
 
 O programa lê a planilha a cada processamento. Quando a planilha ou os PDFs mudam, ele reprocessa os PDFs da pasta e substitui os comprovantes gerados antes para esses arquivos na mesma pasta de saída. Se nada mudou, ele avisa e mostra o resultado da última execução.
 
-O histórico fica em `%APPDATA%\PD7Lab\ExtratorPDF\pdfs_processados.json`. Antes da versão 1.1 ele ficava ao lado do programa; na primeira execução ele é copiado para o novo local.
+O histórico fica em `%APPDATA%\PD7Lab\ExtratorPDF\pdfs_processados.json`.
+
+> 💡 **Vindo da versão 1.0?** O histórico antigo ficava ao lado do programa e normalmente não é encontrado pela versão instalada. Se você escolher uma pasta de saída que já tem comprovantes, o programa avisa antes de processar: o recomendado é usar uma **pasta de saída nova e vazia** na primeira execução.
 
 ### Leitura mais rápida ao reprocessar
 
@@ -258,6 +272,10 @@ Ou adicione um apóstrofo antes: `'0001`
 **Solução:**
 1. Feche outros programas
 2. Processe em lotes menores (dividir PDFs em pastas)
+
+### O antivírus bloqueou ou apagou o programa
+
+O programa não tem assinatura digital, e alguns antivírus desconfiam de programas sem assinatura (é um falso positivo). Use sempre o **instalador** em vez de arquivos soltos e, se o bloqueio continuar, peça ao TI para liberar a pasta `%LOCALAPPDATA%\Programs\PD7Lab Extrator`.
 
 ### Programa fecha sozinho
 

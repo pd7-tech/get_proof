@@ -15,7 +15,8 @@ from .. import config
 from ..historico import Historico
 from ..pdfs import CacheTextos, Cancelado
 from ..planilha import carregar_planilha
-from ..processamento import Eventos, Parametros, formatar_tempo, listar_pdfs, processar
+from ..processamento import (Eventos, Parametros, formatar_tempo, listar_pdfs, processar,
+                             saida_tem_arquivos_desconhecidos)
 from ..textos import normalize_account, normalize_path
 from .busca import BuscaMixin
 from .drive import DriveMixin
@@ -680,6 +681,18 @@ class App(BuscaMixin, DriveMixin):
             forcar=self.force_reprocess_var.get(),
             debug=self.debug_mode_var.get(),
         )
+        try:
+            desconhecidos = saida_tem_arquivos_desconhecidos(params, self.historico)
+        except OSError:
+            desconhecidos = False
+        if desconhecidos and not messagebox.askyesno(
+                "Pasta de saída já usada",
+                "A pasta de saída já tem arquivos que este programa não registrou "
+                "(por exemplo, de uma versão anterior ou de outro computador).\n\n"
+                "Se continuar, os comprovantes novos com o mesmo nome serão salvos com "
+                "o sufixo _1, _2…\n\nRecomendado: escolher uma pasta vazia.\n\n"
+                "Continuar mesmo assim nesta pasta?"):
+            return
         self.processing = True
         self._cancelar.clear()
         self._inicio = time.time()

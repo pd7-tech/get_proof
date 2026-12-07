@@ -111,6 +111,27 @@ def fingerprint(pdf_path):
         return None
 
 
+def escopo(pdf_folder, out_dir):
+    """Chave do histórico: pasta de PDFs + pasta de saída."""
+    return json.dumps([os.path.normcase(pdf_folder), os.path.normcase(out_dir)])
+
+
+def saida_tem_arquivos_desconhecidos(params, historico):
+    """True se a pasta de saída já tem arquivos e o histórico não conhece execuções nela.
+
+    Acontece, por exemplo, ao usar uma pasta de uma versão anterior cujo
+    histórico não foi encontrado: os comprovantes novos sairiam com sufixo _1.
+    """
+    out_dir = normalize_path(params.pasta_saida)
+    if not os.path.isdir(out_dir):
+        return False
+    chave = escopo(normalize_path(params.pasta_pdfs), out_dir)
+    if historico.carregar().get(chave):
+        return False
+    with os.scandir(out_dir) as entries:
+        return any(not e.name.startswith('.extrator-') for e in entries)
+
+
 def esta_desligado(situacao):
     s = (situacao or '').lower()
     return 'demit' in s or 'deslig' in s
@@ -210,7 +231,7 @@ def processar(params, historico, eventos=None, cancelado=None, cache=None, plani
 
         log(f"\n📊 Total de PDFs encontrados: {len(pdf_files)}")
 
-        scope = json.dumps([os.path.normcase(pdf_folder), os.path.normcase(out_dir)])
+        scope = escopo(pdf_folder, out_dir)
         previous = historico.dados.get(scope, {})
         fingerprints = {
             name: fingerprint(os.path.join(pdf_folder, name))
